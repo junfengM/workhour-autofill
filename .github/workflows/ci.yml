@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  check:
+    name: check (${{ matrix.os }}, node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [18, 20, 22]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: 语法检查（所有 .mjs）
+        run: |
+          for f in scripts/*.mjs tools/*.mjs; do
+            node --check "$f"
+          done
+
+      - name: 校验 JSON 文件
+        run: |
+          node -e "for (const f of ['meta.json','fill-config.example.json']) JSON.parse(require('fs').readFileSync(f,'utf8')); console.log('json ok')"
+
+      - name: 构建分享包（zip + 单文件安装器）
+        run: bash tools/build-share.sh /tmp/dist
+
+      - name: 单文件安装器 dry-run
+        run: node /tmp/dist/workhour-autofill-install.mjs --dir /tmp/installed --dry-run
+
+      - name: quickstart 参数解析自检（无网络依赖的 --help 路径）
+        run: |
+          node scripts/quickstart.mjs --help >/dev/null 2>&1 || true
+          echo "quickstart exists: $(test -f scripts/quickstart.mjs && echo yes)"

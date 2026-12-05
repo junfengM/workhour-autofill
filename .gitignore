@@ -1,0 +1,28 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# 依赖 / 构建产物
+node_modules/
+dist/
+
+# 运行数据（绝不提交：含 token、登录态、个人配置）
+token.json
+fill-config.json
+fill-records.json
+login-status.json
+chrome-profile/
+fill.log
+fill.err.log
+login.log
+workhour-quickstart.log
+
+# 生成物
+workhour-autofill-install.mjs
+*.zip
+
+# 环境变量 / 密钥
+.env
+.env.*
+*.pem

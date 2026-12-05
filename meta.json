@@ -1,0 +1,15 @@
+{
+  "version": "1.0.0",
+  "required_binaries": [
+    {
+      "name": "node",
+      "min_version": "18.0.0",
+      "reason": "运行 scripts/*.mjs（填报、扫码登录、定时任务安装）"
+    },
+    {
+      "name": "Google Chrome",
+      "min_version": "100",
+      "reason": "headless Chrome + CDP 完成飞书扫码登录与登录态自动续期"
+    }
+  ]
+}

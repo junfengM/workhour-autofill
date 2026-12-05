@@ -1,0 +1,21 @@
+{
+  "_说明": "示例文件：实际配置由 quickstart 按每个人自己的历史工时自动生成；项目/工作类型 id 请用 wh-api.mjs projects / types 查询，不要照抄本示例",
+  "skipWeekends": true,
+  "fillMakeupWorkdays": true,
+  "schedule": {
+    "hour": 18,
+    "minute": 35,
+    "catchupHour": 10,
+    "catchupMinute": 5,
+    "catchupLookback": 10
+  },
+  "details": [
+    {
+      "finance_project_id": 123,
+      "tech_project_id": 456,
+      "work_type_id": 1,
+      "hours": 8,
+      "remark": ""
+    }
+  ]
+}
