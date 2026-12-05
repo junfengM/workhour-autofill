@@ -3,9 +3,12 @@
 > **告别每天「飞书授权 + 手动填工时」。** 一个可以交给 AI Agent 安装配置的工时自动填报工具：
 > 首次扫码一次，之后每天定时自动提交工时；周末/节假日自动跳过；登录态过期自动静默续期（不用每天扫码）；漏填自动补。
 
+**简体中文** | [English](README_EN.md)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A518-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/auto--schedule-macOS-lightgrey?logo=apple)](docs/常见问题.md)
+[![Release](https://img.shields.io/github/v/release/junfengM/workhour-autofill?label=release)](https://github.com/junfengM/workhour-autofill/releases)
 
 > 本项目针对「飞书网页 OAuth 登录 + 工时填报」类系统实现，默认适配 **工时助手（wh.weiheguang.cn）**；
 > 通过环境变量可适配其它同架构站点，见「[适配其它站点](#-适配其它站点)」。
