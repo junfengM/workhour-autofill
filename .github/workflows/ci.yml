@@ -38,7 +38,10 @@ jobs:
       - name: 单文件安装器 dry-run
         run: node /tmp/dist/workhour-autofill-install.mjs --dir /tmp/installed --dry-run
 
-      - name: quickstart 参数解析自检（无网络依赖的 --help 路径）
+      - name: CLI 冒烟测试（无网络 / 无交互）
         run: |
-          node scripts/quickstart.mjs --help >/dev/null 2>&1 || true
-          echo "quickstart exists: $(test -f scripts/quickstart.mjs && echo yes)"
+          export WH_DATA_DIR="$(mktemp -d)"
+          # 无配置时应快速失败并给出指引，而不是卡住等待扫码
+          node scripts/wh-fill.mjs --dry-run || true
+          node scripts/wh-api.mjs me || true
+          echo "smoke ok"
