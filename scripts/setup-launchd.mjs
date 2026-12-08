@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { SKILL_DIR, ensureDataDir, getPaths, loadConfig } from './lib.mjs';
+import { SKILL_DIR, ensureDataDir, getPaths, loadConfig, requireSiteConfig } from './lib.mjs';
 
 const LABEL_DAILY = 'com.dsh.workhour-autofill.daily';
 const LABEL_CATCHUP = 'com.dsh.workhour-autofill.catchup';
@@ -56,6 +56,8 @@ ${argsXml}
   <key>EnvironmentVariables</key>
   <dict>
     <key>WH_DATA_DIR</key><string>${esc(paths.dir)}</string>
+${['WH_SITE_ORIGIN', 'WH_API_BASE', 'WH_FEISHU_CLIENT_ID'].filter((k) => process.env[k])
+      .map((k) => '    <key>' + k + '</key><string>' + esc(process.env[k]) + '</string>').join('\n')}
     <key>NODE_USE_ENV_PROXY</key><string>0</string>
     <key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin</string>
   </dict>
@@ -82,8 +84,7 @@ function bootout(label) {
 }
 
 function bootstrap(file) {
-  // 先确保 bootout，避免 already bootstrapped
-  return run('launchctl', ['bootstrap', `gui/${uid}`, file]);
+  return execFileSync('launchctl', ['bootstrap', `gui/${uid}`, file], { stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 function printStatus(label) {
@@ -115,7 +116,9 @@ function main() {
     return;
   }
 
+  requireSiteConfig();
   const cfg = loadConfig(paths.config);
+  if (!cfg) throw new Error('未找到已确认的填报配置，不能启用定时任务');
   const sched = cfg ? cfg.schedule : undefined;
   let hour = 18, minute = 35, catchupHour = 10, catchupMinute = 5, lookback = 10;
   if (sched) {
@@ -143,16 +146,22 @@ function main() {
     installed.push({ label, action: 'removed_legacy' });
   }
 
-  const dailyFile = writePlist({ label: LABEL_DAILY, hour, minute, extraArgs: [] });
-  bootout(LABEL_DAILY);
-  bootstrap(dailyFile);
-
-  const catchupFile = writePlist({
-    label: LABEL_CATCHUP, hour: catchupHour, minute: catchupMinute,
-    extraArgs: ['--lookback', String(lookback)],
-  });
-  bootout(LABEL_CATCHUP);
-  bootstrap(catchupFile);
+  let dailyFile, catchupFile;
+  const started = [];
+  try {
+    dailyFile = writePlist({ label: LABEL_DAILY, hour, minute, extraArgs: [] });
+    catchupFile = writePlist({ label: LABEL_CATCHUP, hour: catchupHour, minute: catchupMinute,
+      extraArgs: ['--lookback', String(lookback)] });
+    bootout(LABEL_DAILY);
+    bootstrap(dailyFile);
+    started.push(LABEL_DAILY);
+    bootout(LABEL_CATCHUP);
+    bootstrap(catchupFile);
+    started.push(LABEL_CATCHUP);
+  } catch (err) {
+    for (const label of started) bootout(label);
+    throw err;
+  }
 
   const pad = (n) => String(n).padStart(2, '0');
   console.log(JSON.stringify({

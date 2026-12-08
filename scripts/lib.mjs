@@ -4,21 +4,38 @@
 //   数据目录 <DATA_DIR>   = $WH_DATA_DIR 或 ~/.workhour-autofill（token、配置、Chrome profile、日志）
 import os from 'node:os';
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 export const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-// 站点配置：默认值为「工时助手」；如需适配其它飞书 OAuth 站点，可用环境变量覆盖。
-export const SITE_ORIGIN = process.env.WH_SITE_ORIGIN || 'https://wh.weiheguang.cn';
-export const API_BASE = process.env.WH_API_BASE || 'https://api.weiheguang.cn/api/working_hour';
-export const FEISHU_CLIENT_ID = process.env.WH_FEISHU_CLIENT_ID || 'cli_a94c93ef2ba3dbd8';
-export const AUTH_URL =
-  'https://accounts.feishu.cn/open-apis/authen/v1/authorize' +
-  `?client_id=${encodeURIComponent(FEISHU_CLIENT_ID)}` +
-  '&response_type=code' +
-  `&redirect_uri=${encodeURIComponent(SITE_ORIGIN + '/login')}`;
+// 真实部署参数只保存在用户本机；环境变量可以覆盖本地配置。
+const siteSettings = loadJson(path.join(dataDir(), 'site-config.json'), {}) || {};
+const setting = (value) => typeof value === 'string' ? value : '';
+export const SITE_ORIGIN = process.env.WH_SITE_ORIGIN || setting(siteSettings.siteOrigin);
+export const API_BASE = (process.env.WH_API_BASE || setting(siteSettings.apiBase)).replace(/\/$/, '');
+export const FEISHU_CLIENT_ID = process.env.WH_FEISHU_CLIENT_ID || setting(siteSettings.feishuClientId);
+
+export function requireSiteConfig() {
+  const valid = (text, originOnly) => {
+    try {
+      const u = new URL(text);
+      return u.protocol === 'https:' && !u.username && !u.password && !u.search && !u.hash
+        && (!originOnly || text === u.origin);
+    } catch { return false; }
+  };
+  if (!valid(SITE_ORIGIN, true) || !valid(API_BASE, false) || !/^cli_[a-zA-Z0-9]+$/.test(FEISHU_CLIENT_ID)) {
+    throw new Error('请先在本机 site-config.json 配置已获授权的 HTTPS 工时站点、API 和飞书应用 ID。');
+  }
+}
+export function authUrl() {
+  requireSiteConfig();
+  const u = new URL('https://accounts.feishu.cn/open-apis/authen/v1/authorize');
+  u.search = new URLSearchParams({ client_id: FEISHU_CLIENT_ID, response_type: 'code', redirect_uri: SITE_ORIGIN + '/login' });
+  return u.href;
+}
 export const CDP_PORT = Number(process.env.WH_CDP_PORT || 9222);
 export const QR_PORT = Number(process.env.WH_QR_PORT || 8799);
 export const CDP_BASE = `http://127.0.0.1:${CDP_PORT}`;
@@ -32,7 +49,8 @@ export function dataDir() {
 
 export function ensureDataDir() {
   const d = dataDir();
-  fs.mkdirSync(d, { recursive: true });
+  fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+  if (fs.lstatSync(d).isSymbolicLink()) throw new Error('数据目录不能是符号链接');
   return d;
 }
 
@@ -86,7 +104,7 @@ export function loadConfig(file = getPaths().config) {
 }
 
 export function saveConfig(cfg, file = getPaths().config) {
-  fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n');
+  fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
 }
 
 // ---------- 日志 ----------
@@ -110,17 +128,26 @@ export function decodeJwt(token) {
 }
 
 export function loadToken(file = getPaths().token) {
-  const j = loadJson(file, null);
-  return j && j.token ? j : null;
+  let fd;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return null;
+    if (process.platform !== 'win32' && (st.mode & 0o077)) fs.fchmodSync(fd, 0o600);
+    const j = JSON.parse(fs.readFileSync(fd, 'utf8'));
+    return j && typeof j.token === 'string' && j.token && j.apiBase === API_BASE && j.siteOrigin === SITE_ORIGIN && j.feishuClientId === FEISHU_CLIENT_ID ? j : null;
+  } catch (err) {
+    if (err.code === 'ENOENT' || err instanceof SyntaxError) return null;
+    throw err;
+  } finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 
-export function saveToken(token, userInfo, file = getPaths().token) {
-  fs.writeFileSync(file, JSON.stringify({
-    savedAt: new Date().toISOString(),
-    token,
-    jwt: decodeJwt(token),
-    userInfo: userInfo || null,
-  }, null, 2) + '\n');
+export function saveToken(token, file = getPaths().token) {
+  const tmp = file + '.' + randomUUID() + '.tmp';
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ savedAt: new Date().toISOString(), token, apiBase: API_BASE, siteOrigin: SITE_ORIGIN, feishuClientId: FEISHU_CLIENT_ID }, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmp, file);
+  } finally { fs.rmSync(tmp, { force: true }); }
 }
 
 export function tokenValid(token, minHoursLeft = 24) {
@@ -131,6 +158,7 @@ export function tokenValid(token, minHoursLeft = 24) {
 
 // ---------- 工时系统 API ----------
 export async function api(method, apiPath, { token, data, query } = {}) {
+  requireSiteConfig();
   let url = API_BASE + apiPath;
   if (query) {
     const qs = new URLSearchParams(
@@ -143,6 +171,7 @@ export async function api(method, apiPath, { token, data, query } = {}) {
   if (data !== undefined) headers['Content-Type'] = 'application/json';
   const r = await fetch(url, {
     method,
+    redirect: 'error',
     headers,
     body: data !== undefined ? JSON.stringify(data) : undefined,
     signal: AbortSignal.timeout(30000),
@@ -261,7 +290,7 @@ export async function ensureChrome({ log = console.log } = {}) {
   const p = getPaths();
   log('启动 headless Chrome（' + chrome + '）…');
   const child = spawn(chrome, [
-    '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-software-rasterizer',
+    '--headless=new', '--disable-gpu', '--disable-software-rasterizer',
     '--disable-dev-shm-usage', '--use-mock-keychain', '--disable-crashpad', '--disable-breakpad',
     `--remote-debugging-port=${CDP_PORT}`,
     `--user-data-dir=${p.profile}`,

@@ -1,4 +1,4 @@
-// 飞书扫码登录 / 静默续期（工时助手 wh.weiheguang.cn）
+// 飞书扫码登录 / 静默续期
 // 关键经验（详见 references/技术方案.md）：
 //   - 飞书登录二维码 TTL 只有约 40 秒，不能截图发聊天让人扫，必须做本地实时二维码网页
 //   - 同一份 Chrome user-data-dir 里飞书登录态还在时，重新打开授权链接会直接弹「授权」页，
@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import {
-  AUTH_URL, SITE_ORIGIN, QR_PORT, CDP, applyStealth, cdpAlive, createPage, ensureChrome,
+  authUrl, loadToken, SITE_ORIGIN, QR_PORT, CDP, applyStealth, cdpAlive, createPage, ensureChrome,
   getPaths, killChrome, listPages, saveToken, sleep, tokenValid,
 } from './lib.mjs';
 
@@ -59,8 +59,8 @@ export function writeLoginStatus(patch) {
 async function pickPage(log) {
   const pages = await listPages();
   let t = pages.find((p) => (p.url || '').includes('accounts.feishu.cn')) ||
-          pages.find((p) => (p.url || '').includes('wh.weiheguang.cn'));
-  if (!t) t = await createPage(AUTH_URL);
+          pages.find((p) => (p.url || '').startsWith(SITE_ORIGIN + '/'));
+  if (!t) t = await createPage(authUrl());
   return t;
 }
 
@@ -99,11 +99,9 @@ async function captureQr(page, log) {
 
 /** 在页面里读 localStorage 的 token（登录成功后前端会写入） */
 async function readTokenFromPage(page) {
-  const ls = await page.eval(`({ token: localStorage.getItem('token')||'', userInfo: localStorage.getItem('userInfo')||'' })`).catch(() => ({}));
+  const ls = await page.eval(`({ token: localStorage.getItem('token')||'' })`).catch(() => ({}));
   if (!ls || !ls.token) return null;
-  let userInfo = null;
-  try { userInfo = JSON.parse(ls.userInfo); } catch {}
-  return { token: ls.token, userInfo };
+  return { token: ls.token };
 }
 
 /**
@@ -111,26 +109,27 @@ async function readTokenFromPage(page) {
  * 成功返回 { ok:true, token }；失败（登录态失效）返回 { ok:false, reason }。
  */
 export async function silentRenew({ timeoutMs = 30000, log = console.log } = {}) {
-  const chrome = await ensureChrome({ log });
-  let page = null;
+  authUrl();
+  let chrome, page = null;
   try {
+    chrome = await ensureChrome({ log });
     const tab = await pickPage(log);
     page = await connectPage(tab);
     await applyStealth(page);
-    await page.send('Page.navigate', { url: AUTH_URL });
+    await page.send('Page.navigate', { url: authUrl() });
     const t0 = Date.now();
     let clicked = false;
     while (Date.now() - t0 < timeoutMs) {
       await sleep(800);
       let url = '';
       try { url = await page.eval('location.href'); } catch { continue; }
-      if (url.startsWith(SITE_ORIGIN)) {
+      if (url.startsWith(SITE_ORIGIN + '/')) {
         await sleep(1200);
         const got = await readTokenFromPage(page);
         if (got) {
-          saveToken(got.token, got.userInfo);
+          saveToken(got.token);
           log('登录态续期成功（静默，无需扫码）');
-          return { ok: true, token: got.token, userInfo: got.userInfo };
+          return { ok: true, token: got.token };
         }
       }
       if (!clicked) {
@@ -144,7 +143,7 @@ export async function silentRenew({ timeoutMs = 30000, log = console.log } = {})
     return { ok: false, reason: '静默续期超时：飞书网页登录态已失效，需要人工扫码' };
   } finally {
     if (page) page.close();
-    if (chrome.started && chrome.pid) {
+    if (chrome?.started && chrome.pid) {
       killChrome(chrome.pid);
       log('已关闭本次启动的 headless Chrome');
     }
@@ -185,9 +184,10 @@ tick(); setInterval(tick, 1200);
 
 /**
  * 交互式扫码登录：起本地实时二维码网页，等待用户扫码，成功后保存 token。
- * 成功返回 { ok:true, token, userInfo }；超时返回 { ok:false, reason }。
+ * 成功返回 { ok:true, token }；超时返回 { ok:false, reason }。
  */
 export async function interactiveLogin({ port = QR_PORT, timeoutMs = 0, log = console.log } = {}) {
+  authUrl(); // 校验部署配置后才启动本地服务
   const state = { phase: 'starting', message: '正在打开飞书授权页…', png: null, qrVersion: 0, lastStatus: -1 };
   const setState = (patch) => {
     Object.assign(state, patch);
@@ -215,9 +215,9 @@ export async function interactiveLogin({ port = QR_PORT, timeoutMs = 0, log = co
   });
   log(`实时二维码网页：http://127.0.0.1:${port}/`);
 
-  const chrome = await ensureChrome({ log });
-  let page = null;
+  let chrome, page = null;
   try {
+    chrome = await ensureChrome({ log });
     const tab = await pickPage(log);
     page = await connectPage(tab);
     await applyStealth(page);
@@ -241,7 +241,7 @@ export async function interactiveLogin({ port = QR_PORT, timeoutMs = 0, log = co
 
     const url0 = await page.eval('location.href').catch(() => '');
     if (/accounts\.feishu\.cn/.test(url0 || '')) await page.send('Page.reload', { ignoreCache: true });
-    else await page.send('Page.navigate', { url: AUTH_URL });
+    else await page.send('Page.navigate', { url: authUrl() });
     await sleep(3000);
 
     let lastReload = Date.now();
@@ -259,14 +259,14 @@ export async function interactiveLogin({ port = QR_PORT, timeoutMs = 0, log = co
       try { url = await page.eval('location.href'); } catch { await sleep(600); continue; }
 
       // 登录成功：已跳回工时站点
-      if (url.startsWith(SITE_ORIGIN)) {
+      if (url.startsWith(SITE_ORIGIN + '/')) {
         await sleep(1200);
         const got = await readTokenFromPage(page);
         if (got) {
-          saveToken(got.token, got.userInfo);
+          saveToken(got.token);
           setState({ phase: 'success', message: '✅ 登录成功，已保存凭证，可以关闭本页面' });
           await sleep(1500);
-          return { ok: true, token: got.token, userInfo: got.userInfo };
+          return { ok: true, token: got.token };
         }
         await sleep(600);
         continue;
@@ -314,14 +314,14 @@ export async function interactiveLogin({ port = QR_PORT, timeoutMs = 0, log = co
   } finally {
     if (page) page.close();
     server.close();
-    if (chrome.started && chrome.pid) killChrome(chrome.pid);
+    if (chrome?.started && chrome.pid) killChrome(chrome.pid);
   }
 }
 
 /** 确保有可用 token：有效则直接返回；无效则尝试静默续期；仍失败则返回 need_scan */
-export async function ensureToken({ log = console.log } = {}) {
+export async function ensureToken({ log = console.log, force = false } = {}) {
   const saved = loadTokenSafe();
-  if (saved && tokenValid(saved.token, 24)) return { ok: true, token: saved.token, renewed: false };
+  if (!force && saved && tokenValid(saved.token, 24)) return { ok: true, token: saved.token, renewed: false };
   if (saved) log('token 24 小时内过期，尝试静默续期…');
   else log('未找到 token，尝试静默续期…');
   const r = await silentRenew({ log });
@@ -329,12 +329,6 @@ export async function ensureToken({ log = console.log } = {}) {
   return { ok: false, needScan: true, reason: r.reason };
 }
 
-function loadTokenSafe() {
-  try {
-    const p = getPaths().token;
-    const j = JSON.parse(fs.readFileSync(p, 'utf8'));
-    return j && j.token ? j : null;
-  } catch { return null; }
-}
+function loadTokenSafe() { return loadToken(); }
 
 export { loadTokenSafe };

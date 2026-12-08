@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        node: [18, 20, 22]
+        node: [22, 24]
 
     steps:
       - uses: actions/checkout@v5
@@ -30,7 +30,7 @@ jobs:
 
       - name: 校验 JSON 文件
         run: |
-          node -e "for (const f of ['meta.json','fill-config.example.json']) JSON.parse(require('fs').readFileSync(f,'utf8')); console.log('json ok')"
+          node -e "for (const f of ['meta.json','fill-config.example.json','site-config.example.json']) JSON.parse(require('fs').readFileSync(f,'utf8')); console.log('json ok')"
 
       - name: 构建分享包（zip + 单文件安装器）
         run: bash tools/build-share.sh /tmp/dist
@@ -38,10 +38,5 @@ jobs:
       - name: 单文件安装器 dry-run
         run: node /tmp/dist/workhour-autofill-install.mjs --dir /tmp/installed --dry-run
 
-      - name: CLI 冒烟测试（无网络 / 无交互）
-        run: |
-          export WH_DATA_DIR="$(mktemp -d)"
-          # 无配置时应快速失败并给出指引，而不是卡住等待扫码
-          node scripts/wh-fill.mjs --dry-run || true
-          node scripts/wh-api.mjs me || true
-          echo "smoke ok"
+      - name: CLI 回归测试（模拟接口，不使用真实账号）
+        run: node --test tests/*.test.mjs

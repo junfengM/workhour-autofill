@@ -25,7 +25,8 @@ const files = walk(skillDir).map((f) => ({
   b64: fs.readFileSync(f.abs).toString('base64'),
 }));
 
-const payload = JSON.stringify({ version: '1.0.0', files, generatedAt: new Date().toISOString() });
+const { version } = JSON.parse(fs.readFileSync(path.join(skillDir, 'meta.json'), 'utf8'));
+const payload = JSON.stringify({ version, files });
 
 const code = `#!/usr/bin/env node
 // 工时自动填报技能 - 单文件安装器（自解压）

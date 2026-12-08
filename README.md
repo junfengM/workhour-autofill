@@ -6,12 +6,11 @@
 **简体中文** | [English](README_EN.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%E2%89%A518-339933?logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/node-%E2%89%A522-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![Platform](https://img.shields.io/badge/auto--schedule-macOS-lightgrey?logo=apple)](docs/常见问题.md)
 [![Release](https://img.shields.io/github/v/release/junfengM/workhour-autofill?label=release)](https://github.com/junfengM/workhour-autofill/releases)
 
-> 本项目针对「飞书网页 OAuth 登录 + 工时填报」类系统实现，默认适配 **工时助手（wh.weiheguang.cn）**；
-> 通过环境变量可适配其它同架构站点，见「[适配其它站点](#-适配其它站点)」。
+> 本项目针对「飞书网页 OAuth 登录 + 工时填报」类系统实现，需先配置经授权的部署，仓库不提供真实站点默认值。见「[适配其它站点](#-适配其它站点)」。
 
 ---
 
@@ -48,17 +47,19 @@ flowchart LR
 
 更细的接口、填坑记录见 **[references/技术方案.md](references/技术方案.md)**。
 
+> **升级提示：** 请用当前 `main` 源码安装。已发布的 v1.0.0 下载包不包含这些安全修复。
+
 ## 🚀 快速开始
 
 ### 环境要求
 
-- **Node.js ≥ 18**
+- **Node.js ≥ 22**
 - **Google Chrome**（Edge / Chromium 亦可，用 `WH_CHROME_BIN` 指定路径）
 - **自动定时任务仅 macOS**；Linux/Windows 可以安装并手动填报，或自行配置 cron/计划任务
 
 ### 方式一：交给你的 AI Agent（推荐）
 
-把本仓库（或 Release 里的 `workhour-autofill-v*.zip` / `workhour-autofill-install.mjs`）发给你的 AI 助手，说：
+把当前 `main` 源码（或从其重新构建的安装包）发给你的 AI 助手，说：
 
 > 这是「工时自动填报」工具，请按包里的 **AGENT_SETUP.md** 帮我安装配置好。
 
@@ -72,8 +73,9 @@ git clone <this-repo> workhour-autofill && cd workhour-autofill
 bash install.sh                       # 默认安装到 ~/.agent-skills/workhour-autofill
 
 cd ~/.agent-skills/workhour-autofill
+# 先按下文配置本机 site-config.json
 export NODE_USE_ENV_PROXY=0           # 如有系统代理，避免本地 CDP 请求走代理
-node scripts/quickstart.mjs           # 首次：扫码 + 识别规则 + 试运行 + 安装定时任务
+node scripts/quickstart.mjs           # 首次：扫码和预览规则，不启用定时任务
 ```
 
 `quickstart` 会打印实时二维码网页地址（默认 `http://127.0.0.1:8799/`），用手机飞书扫码并确认登录即可。
@@ -127,13 +129,17 @@ node scripts/quickstart.mjs           # 首次：扫码 + 识别规则 + 试运�
 
 ### 🎯 适配其它站点
 
-如果你的工时系统也是「飞书 OAuth 登录 + 类似接口」，可通过环境变量覆盖默认站点配置：
+仅用于你有权操作的工时系统。将 `site-config.example.json` 复制到数据目录为 `site-config.json`，
+把三个示例值替换为管理员提供的实际配置。此文件只留本机，不提交。环境变量可临时覆盖同名设置。
 
-| 环境变量 | 默认值 | 说明 |
+首次运行会返回确认码。核对项目、工时、补填范围后，使用相同参数加 `--confirm-rule <确认码>` 重跑。
+仅在只读试跑成功后保存和启用。升级旧版需先配置站点并重新扫码，旧 token 不会发往新配置。旧版定时任务如无需继续运行，先卸载。
+
+| 环境变量 | 对应本地字段 | 说明 |
 | --- | --- | --- |
-| `WH_SITE_ORIGIN` | `https://wh.weiheguang.cn` | 站点 origin（回调地址为 `<origin>/login`） |
-| `WH_API_BASE` | `https://api.weiheguang.cn/api/working_hour` | 业务 API 前缀 |
-| `WH_FEISHU_CLIENT_ID` | 内置默认值 | 飞书应用 client_id |
+| `WH_SITE_ORIGIN` | `siteOrigin` | 站点 origin（回调地址为 `<origin>/login`） |
+| `WH_API_BASE` | `apiBase` | 业务 API 前缀 |
+| `WH_FEISHU_CLIENT_ID` | `feishuClientId` | 飞书应用 client_id |
 | `WH_DATA_DIR` | `~/.workhour-autofill` | 数据目录 |
 | `WH_CHROME_BIN` | 自动探测 | Chrome/Edge 可执行文件 |
 | `WH_CDP_PORT` / `WH_QR_PORT` | `9222` / `8799` | 调试端口 / 二维码网页端口 |
@@ -142,7 +148,7 @@ node scripts/quickstart.mjs           # 首次：扫码 + 识别规则 + 试运�
 
 - 登录凭证（token）只保存在本机 `~/.workhour-autofill/token.json`，**只发送给工时系统 API**，不上传任何第三方。
 - 所有网络请求仅涉及：工时站点、工时 API、`accounts.feishu.cn`（飞书授权）。
-- 仓库与安装包**不含任何账号信息**，可直接分享；每个用户的数据各自保存在自己的电脑上。
+- 新构建的安装包不内置实际部署或个人填写信息。旧提交、旧下载中的公开元数据不由此变更清除。
 - 自动化操作的是**你本人账号**的工时填报，请遵守所在公司的管理制度。
 
 ## ⚠️ 免责声明
@@ -186,7 +192,7 @@ bash tools/build-share.sh dist/
 node dist/workhour-autofill-install.mjs --dir /tmp/installed --dry-run
 ```
 
-CI（GitHub Actions）会在 Node 18/20/22 × Linux/macOS 上做语法检查与构建测试，见 `.github/workflows/ci.yml`。
+CI（GitHub Actions）会在 Node 22/24 × Linux/macOS 上做语法检查与构建测试，见 `.github/workflows/ci.yml`。
 
 欢迎 Issue / PR。提交前请确保没有把 `token.json`、`fill-config.json`、`chrome-profile/` 等本地数据带进来（`.gitignore` 已覆盖）。
 

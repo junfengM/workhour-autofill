@@ -39,29 +39,31 @@ function todayStr() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 }
 function weekdayName(dateStr) {
-  return WEEK_NAMES[new Date(dateStr + 'T12:00:00+08:00').getDay()];
+  return WEEK_NAMES[new Date(dateStr + 'T12:00:00Z').getUTCDay()];
 }
 function isWeekendDate(dateStr) {
-  const d = new Date(dateStr + 'T12:00:00+08:00').getDay();
+  const d = new Date(dateStr + 'T12:00:00Z').getUTCDay();
   return d === 0 || d === 6;
 }
 function addDays(dateStr, n) {
-  const d = new Date(dateStr + 'T12:00:00+08:00');
-  d.setDate(d.getDate() + n);
-  return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  const d = new Date(dateStr + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
 }
 
 // ---------- 单日填报 ----------
 async function fillDate(token, date, cfg, { dryRun = false } = {}) {
+  if (date > todayStr()) return { date, action: 'skip', message: '未来日期不填' };
   const st = await api('GET', '/wh/daily_status', { token, query: { date } });
   if (st.status === 401) return { date, action: 'need_reauth', message: 'token 失效' };
-  if (st.status !== 200) return { date, action: 'error', message: `daily_status HTTP ${st.status}: ${JSON.stringify(st.json).slice(0, 200)}` };
-  const info = st.json.data || {};
-  const required = Number(info.required_hours || 0);
+  if (st.status !== 200) return { date, action: 'error', message: `daily_status HTTP ${st.status}，未提交` };
+  const info = st.json?.data;
+  const required = Number(info?.required_hours);
+  if ((st.json?.code != null && st.json.code !== 0) || !info || info.required_hours == null ||
+      !Number.isFinite(required) || required < 0 || !Number.isInteger(info.status)) {
+    return { date, action: 'error', message: '工时状态响应不完整，未提交' };
+  }
   const wd = weekdayName(date);
-
-  // 1) 未来日期不填
-  if (date > todayStr()) return { date, action: 'skip', message: `未来日期不填（${date} ${wd}）` };
 
   // 2) 周末/节假日不填：系统要求 0 小时即无需填写（周末、法定节假日由后端日历判定）
   if (required <= 0) {
@@ -97,14 +99,15 @@ async function fillDate(token, date, cfg, { dryRun = false } = {}) {
   if (dryRun) return { date, action: 'would_submit', payload, status_text: info.status_text };
 
   const r = await api('POST', '/wh/submit', { token, data: payload });
-  log('提交', date, '->', r.status, JSON.stringify(r.json).slice(0, 300));
+  log('提交', date, '->', r.status);
   if (r.status === 200 && r.json && r.json.code === 0) {
     const chk = await api('GET', '/wh/daily_status', { token, query: { date } });
-    const ok = chk.status === 200 && chk.json && chk.json.data && chk.json.data.status === 1;
-    return { date, action: 'submitted', verified: ok, status_text: chk.json?.data?.status_text, payload };
+    const ok = chk.status === 200 && (chk.json?.code == null || chk.json.code === 0) && chk.json?.data?.status === 1;
+    if (!ok) return { date, action: 'error', verified: false, message: '提交后未确认，请先检查服务端状态，不要盲目重试' };
+    return { date, action: 'submitted', verified: true, payload };
   }
   if (r.status === 401) return { date, action: 'need_reauth', message: 'token 失效' };
-  return { date, action: 'error', message: `submit HTTP ${r.status}: ${JSON.stringify(r.json).slice(0, 300)}` };
+  return { date, action: 'error', message: `submit HTTP ${r.status}，提交未确认` };
 }
 
 // ---------- 目标日期 ----------
@@ -120,11 +123,11 @@ function targetDates() {
   }
   if (args['all-missing'] === 'true') {
     const dates = [];
-    const now = new Date(today + 'T12:00:00+08:00');
+    const now = new Date(today + 'T12:00:00Z');
     for (let k = 0; k <= 1; k++) {
-      const d = new Date(now.getFullYear(), now.getMonth() - k, 1);
-      const y = d.getFullYear(), m = d.getMonth() + 1;
-      const last = new Date(y, m, 0).getDate();
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - k, 1));
+      const y = d.getUTCFullYear(), m = d.getUTCMonth() + 1;
+      const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
       for (let day = 1; day <= last; day++) {
         const ds = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
         if (ds <= today) dates.push(ds);
@@ -139,7 +142,8 @@ function targetDates() {
 async function main() {
   ensureDataDir();
   const dryRun = args['dry-run'] === 'true';
-  const cfg = loadConfig();
+  if (args.config && !dryRun) throw new Error('--config 仅供试运行使用');
+  const cfg = loadConfig(args.config || undefined);
   if (!cfg) {
     console.log(JSON.stringify({
       ok: false,
@@ -149,10 +153,17 @@ async function main() {
     return 1;
   }
 
+  if (cfg.details.some((d) => !d ||
+      [d.finance_project_id, d.tech_project_id, d.work_type_id].some((id) => !Number.isSafeInteger(id) || id < 0) ||
+      typeof d.hours !== 'number' || !Number.isFinite(d.hours) || d.hours <= 0)) {
+    console.log(JSON.stringify({ ok: false, message: '规则中的项目、工作类型或工时不合法，未提交' }));
+    return 1;
+  }
   let saved = loadToken();
   let token = saved && tokenValid(saved.token, 24) ? saved.token : '';
   if (!token || args.renew === 'true') {
-    const r = await ensureToken({ log });
+    if (dryRun) { console.log(JSON.stringify({ ok: false, need_scan: true, message: '请先重新登录；试运行不会启动浏览器或续期' })); return 2; }
+    const r = await ensureToken({ log, force: args.renew === 'true' });
     if (!r.ok) {
       notify('工时自动填报：需要重新扫码', r.reason || '飞书登录态失效');
       console.log(JSON.stringify({ ok: false, need_scan: true, reason: r.reason, login_page: `node ${paths.dir}/../scripts/wh-login.mjs` }, null, 2));
@@ -167,10 +178,12 @@ async function main() {
 
   const results = [];
   for (const date of targetDates()) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) throw new Error('日期无效，应使用 YYYY-MM-DD');
     let r = await fillDate(token, date, cfg, { dryRun });
     if (r.action === 'need_reauth') {
       log('API 返回 401，尝试自动续期后重试', date);
-      const rr = await ensureToken({ log });
+      if (dryRun) { results.push(r); break; }
+      const rr = await ensureToken({ log, force: true });
       if (!rr.ok) { results.push({ date, action: 'need_reauth', message: rr.reason }); break; }
       token = rr.token;
       r = await fillDate(token, date, cfg, { dryRun });
@@ -180,12 +193,19 @@ async function main() {
     await sleep(300);
   }
 
-  // 记录历史（保留最近 100 次）
-  try {
-    const rec = JSON.parse(fs.readFileSync(paths.records, 'utf8').toString() || '[]');
-    rec.push({ at: new Date().toISOString(), dryRun, results });
-    fs.writeFileSync(paths.records, JSON.stringify(rec.slice(-100), null, 2) + '\n');
-  } catch {}
+  // 不把项目、备注或完整请求体留在本地运行历史。
+  if (!dryRun) {
+    let rec = [];
+    try { rec = JSON.parse(fs.readFileSync(paths.records, 'utf8')); } catch {}
+    if (!Array.isArray(rec)) rec = [];
+    const summary = ({ date, action, verified }) => ({ date, action, verified });
+    const clean = rec.slice(-99).map((row) => ({
+      at: row?.at, results: Array.isArray(row?.results) ? row.results.map(summary) : [],
+    }));
+    try { fs.writeFileSync(paths.records, JSON.stringify([...clean,
+      { at: new Date().toISOString(), results: results.map(summary) },
+    ], null, 2) + '\n', { mode: 0o600 }); } catch {}
+  }
 
   const needScan = results.some((r) => r.action === 'need_reauth');
   const errs = results.filter((r) => r.action === 'error');

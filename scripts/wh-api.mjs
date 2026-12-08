@@ -60,7 +60,7 @@ async function main() {
   }
 }
 
-main().catch((e) => { console.error(e); process.exit(1); }).finally(() => {
+main().then((code) => { if (Number.isInteger(code)) process.exitCode = code; }).catch((e) => { console.error(e); process.exit(1); }).finally(() => {
   // 避免 fetch keep-alive 挂住进程
   setTimeout(() => process.exit(process.exitCode || 0), 200).unref();
 });

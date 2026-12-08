@@ -6,9 +6,9 @@
 > missed days are back-filled.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%E2%89%A518-339933?logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/node-%E2%89%A522-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 
-> Built for the "Feishu web OAuth + timesheet" pattern, defaulting to **工时助手 (wh.weiheguang.cn)**.
+> Built for the "Feishu web OAuth + timesheet" pattern, with no deployment-specific defaults. Copy `site-config.example.json` to `~/.workhour-autofill/site-config.json` and fill in the values supplied by your administrator. Review the proposed rule and rerun with the emitted `--confirm-rule` value; a successful read-only preview is required before enabling scheduling. Re-scan after upgrading from v1.0.0.
 > Other sites with a similar flow can be adapted via `WH_SITE_ORIGIN` / `WH_API_BASE` / `WH_FEISHU_CLIENT_ID`.
 
 ## Highlights
@@ -32,7 +32,7 @@ NODE_USE_ENV_PROXY=0 node scripts/quickstart.mjs
 `quickstart` opens a live QR page at `http://127.0.0.1:8799/`; scan it with the Feishu mobile app.
 Or simply forward this repo to your AI agent and say *"install and configure it following AGENT_SETUP.md"*.
 
-Requirements: Node.js ≥ 18, Google Chrome, macOS for the automatic scheduler
+Requirements: Node.js ≥ 22, Google Chrome, macOS for the automatic scheduler
 (Linux/Windows can run the scripts manually or via cron).
 
 ## Docs

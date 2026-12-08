@@ -3,7 +3,7 @@
 > 你是任何 AI 助手（DSH / Claude Code / Cursor / Codex / 通义灵码 / 自建 Agent 等），
 > 只要能执行 shell 命令、读写本机文件，就可以独立完成本任务，**不需要 DSH**。
 > 用户把「工时自动填报工具」交给了你，请按下面步骤安装并配置好。
-> 目标网站：工时助手 `https://wh.weiheguang.cn`。配置完成后，用户每天 18:35 的工时会被自动提交，
+> 没有内置目标站点。将 `site-config.example.json` 复制到本机数据目录的 `site-config.json`，使用管理员提供的 HTTPS 地址与应用 ID，勿公开。配置完成后，用户每天 18:35 的工时会被自动提交，
 > 周末/法定节假日自动跳过，飞书登录态自动续期（不用每天扫码）。
 >
 > ⚠️ **每个同事的项目/任务/工时可能不同**：不要用任何写死的项目。本工具会自动读取**该用户自己**的历史工时
@@ -14,7 +14,7 @@
 ## 0. 前置条件检查
 
 ```bash
-node -v                                   # 需要 >= 18
+node -v                                   # 需要 >= 22
 ls "/Applications/Google Chrome.app" >/dev/null 2>&1 && echo CHROME_OK   # macOS Chrome
 # Linux: 检查 google-chrome / chromium；Windows: 检查 chrome.exe
 ```
@@ -71,10 +71,10 @@ nohup env NODE_USE_ENV_PROXY=0 node scripts/quickstart.mjs > ~/workhour-quicksta
 3. 轮询 `~/.workhour-autofill/login-status.json`，`phase` 变成 `success` 即登录成功
    （或后台进程退出码为 0）；
 4. quickstart 会**只根据当前用户自己的历史工时**识别填报规则（项目/工作类型/工时/备注），
-   写入 `~/.workhour-autofill/fill-config.json`，并安装每天 **18:35** 的定时填报 + 次日 **10:05** 的补漏任务；
-   输出里的 `rule` 字段会带上项目名、工作类型名和识别依据（例如「最近连续 3 天的填报完全一致」）；
+   首次只展示候选项目、工时和确认码，不写入规则或启用定时任务；
 5. **必须把识别到的规则告诉用户并确认**，例如：
    「识别到你平时填的是：项目『X』/ 工作类型『Y』/ 8 小时，备注空，对吗？」
+   - 用户明确认可后，保留本次参数并加 `--confirm-rule <确认码>` 重跑。只读试跑成功才会保存并启用；
    - 如果不对：让用户说明要填什么，然后执行
      `node scripts/quickstart.mjs --force-rule --rule "<财务项目id>,<技术项目id>,<工作类型id>,<工时>[,备注]"`；
    - 如果用户想选别的项目：先运行 `node scripts/wh-api.mjs projects` 和 `node scripts/wh-api.mjs types`
@@ -143,7 +143,7 @@ sleep 5; tail -5 ~/.workhour-autofill/fill.log
 ## 7. 安全边界（请遵守）
 
 - `~/.workhour-autofill/token.json` 是用户的登录凭证：**不要 cat、不要打印、不要发给任何人/任何第三方**。
-- 所有请求只发往 `api.weiheguang.cn` / `wh.weiheguang.cn` / `accounts.feishu.cn`。
+- 工时凭证只发往本机配置的工时 API，不自动跟随重定向；网页授权经飞书官方域名。
 - 真实提交（不带 `--dry-run`）会写用户的工时系统；除已授权的定时任务外，手动真实提交前先给用户看 dry-run 结果并确认。
 - 技能目录里不含任何账号信息，可安全转发；每个用户的数据各自保存在自己的 `~/.workhour-autofill/`。
 

@@ -13,10 +13,11 @@
 // 退出码: 0=成功 2=需要扫码登录 3=填报规则无法自动确定(需人工确认) 1=出错
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
   SKILL_DIR, api, ensureDataDir, findChrome, getPaths, loadConfig, loadToken, makeLogger,
-  saveConfig, tokenValid,
+  saveConfig, tokenValid, requireSiteConfig, SITE_ORIGIN, API_BASE, FEISHU_CLIENT_ID,
 } from './lib.mjs';
 import { interactiveLogin, silentRenew } from './login-lib.mjs';
 
@@ -36,9 +37,9 @@ const out = (obj) => console.log(JSON.stringify(obj, null, 2));
 const TZ = 'Asia/Shanghai';
 const todayStr = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const addDays = (dateStr, n) => {
-  const d = new Date(dateStr + 'T12:00:00+08:00');
-  d.setDate(d.getDate() + n);
-  return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  const d = new Date(dateStr + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
 };
 const sumHours = (details) => details.reduce((a, d) => a + Number(d.hours || 0), 0);
 const keyOf = (details) => JSON.stringify(details.map((x) => [x.finance_project_id, x.tech_project_id, x.work_type_id, x.hours]));
@@ -59,10 +60,11 @@ async function detectRule(token) {
   const start = addDays(today, -(Number(args.days) || 60));
   const me = await api('GET', '/user/me', { token });
   const myId = me.json?.data?.id;
+  if (me.status !== 200 || myId == null) throw new Error('未确认当前账号身份，停止读取历史规则');
   const listRes = await api('GET', '/wh/list', { token, query: { start_date: start, end_date: today, page: 1, page_size: 200 } });
   if (listRes.status !== 200) return { ok: false, reason: '读取历史工时失败: HTTP ' + listRes.status };
   const list = (listRes.json.data && listRes.json.data.list) || [];
-  const myDates = [...new Set(list.filter((x) => !myId || x.user_id === myId).map((x) => x.work_date))]
+  const myDates = [...new Set(list.filter((x) => x.user_id != null && String(x.user_id) === String(myId)).map((x) => x.work_date))]
     .sort()
     .reverse()
     .slice(0, 12);
@@ -152,19 +154,6 @@ function defaultSchedule(existing) {
   return (existing && existing.schedule) || { hour: 18, minute: 35, catchupHour: 10, catchupMinute: 5, catchupLookback: 10 };
 }
 
-function saveRule(details, existing, extra = {}) {
-  const cfg = {
-    skipWeekends: true,
-    fillMakeupWorkdays: true,
-    schedule: defaultSchedule(existing),
-    details,
-    _说明: '本文件由 quickstart 按当前用户自己的历史工时自动生成；项目/工作类型/工时均可手动修改。',
-    ...extra,
-  };
-  saveConfig(cfg, paths.config);
-  return cfg;
-}
-
 function decorateSaved(details, detected) {
   const byKey = new Map((detected.ranked || []).map((r) => [JSON.stringify(r.details.map((d) => [d.finance_project_id, d.tech_project_id, d.work_type_id, d.hours])), r.details]));
   // 与 ranked 的 key 对不上时，用最近一天的名字映射兜底
@@ -175,7 +164,7 @@ function decorateSaved(details, detected) {
   });
 }
 
-async function applyRule(token, detected, { force = false } = {}) {
+async function applyRule(detected, { force = false } = {}) {
   const existing = loadConfig(paths.config);
   if (existing && !force && !args.rule) {
     return { source: 'existing', details: existing.details, schedule: existing.schedule };
@@ -195,8 +184,7 @@ async function applyRule(token, detected, { force = false } = {}) {
     if ([detail.finance_project_id, detail.tech_project_id, detail.work_type_id, detail.hours].some((x) => !Number.isFinite(x))) {
       return { source: 'needs_choice', candidates: [], message: '--rule 参数格式应为 finance_id,tech_id,work_type_id,hours[,remark]' };
     }
-    const cfg = saveRule([detail], existing);
-    return { source: 'explicit', details: decorateSaved([detail], detected), schedule: cfg.schedule };
+    return { source: 'explicit', details: decorateSaved([detail], detected), schedule: defaultSchedule(existing) };
   }
 
   if (!detected.ok) {
@@ -218,7 +206,6 @@ async function applyRule(token, detected, { force = false } = {}) {
     const details = detected.recentStable.details;
     const s = sumHours(details);
     if (!required || s === required) {
-      saveRule(details, existing);
       return {
         source: 'recent',
         details: detected.recentStable.decorated,
@@ -233,7 +220,6 @@ async function applyRule(token, detected, { force = false } = {}) {
     const details = detected.top.details;
     const s = sumHours(details);
     if (!required || s === required) {
-      saveRule(details, existing);
       return {
         source: 'detected',
         details: details,
@@ -257,6 +243,7 @@ async function applyRule(token, detected, { force = false } = {}) {
 // ---------- 主流程 ----------
 async function main() {
   ensureDataDir();
+  requireSiteConfig();
   const steps = [];
 
   // 1) 环境检查
@@ -291,9 +278,9 @@ async function main() {
     token = r2.token;
   }
 
-  // 3) 规则识别 + 写配置（只基于当前用户自己的历史工时）
+  // 3) 只识别本人规则，等用户确认后再启用
   const detected = await detectRule(token);
-  const rule = await applyRule(token, detected, { force: args['force-rule'] === 'true' });
+  const rule = await applyRule(detected, { force: args['force-rule'] === 'true' });
   steps.push({ step: 'rule', ...rule });
   if (rule.source === 'needs_choice') {
     out({
@@ -310,18 +297,36 @@ async function main() {
     return 3;
   }
 
-  // 4) 试运行（dry-run），验证接口与规则
-  let dry = null;
+  const existing = loadConfig(paths.config);
+  const details = rule.details.map(({ finance_project_id, tech_project_id, work_type_id, hours, remark }) =>
+    ({ finance_project_id, tech_project_id, work_type_id, hours, remark: remark || '' }));
+  const candidate = { ...(existing || {}), details, schedule: rule.schedule };
+  const digest = createHash('sha256').update(JSON.stringify([SITE_ORIGIN, API_BASE, FEISHU_CLIENT_ID, candidate])).digest('hex').slice(0, 16);
+  if (args['confirm-rule'] !== digest) {
+    out({ ok: false, need_confirmation: true, details: rule.details, confirmation: digest,
+      message: '核对项目、工时和补填范围后，由本人确认。保留本次参数并加 --confirm-rule ' + digest + ' 重跑。未保存建议或启用定时任务。' });
+    return 3;
+  }
+
+  // 4) 先用临时规则做只读试跑；失败绝不覆盖原规则或安装定时任务。
+  const stage = fs.mkdtempSync(path.join(paths.dir, '.rule-preview-'));
+  let dry;
   try {
-    const stdout = execFileSync(process.execPath, [path.join(SKILL_DIR, 'scripts', 'wh-fill.mjs'), '--dry-run', '--lookback', '2', '--include-today'], {
+    const stagedConfig = path.join(stage, 'fill-config.json');
+    saveConfig(candidate, stagedConfig);
+    const stdout = execFileSync(process.execPath, [path.join(SKILL_DIR, 'scripts', 'wh-fill.mjs'),
+      '--dry-run', '--config', stagedConfig, '--lookback', '2', '--include-today'], {
       encoding: 'utf8', timeout: 120000, env: { ...process.env, WH_DATA_DIR: paths.dir },
     });
-    const m = stdout.match(/\{[\s\S]*\}/);
-    dry = m ? JSON.parse(m[0]) : { raw: stdout.slice(-500) };
-  } catch (e) {
-    dry = { error: String((e.stdout || '') + (e.stderr || '') || e.message).slice(-800) };
-  }
-  steps.push({ step: 'dry_run', summary: dry && dry.results ? dry.results.map((r) => `${r.date}:${r.action}`) : dry });
+    const start = stdout.search(/^\{$/m);
+    dry = JSON.parse(stdout.slice(start));
+    if (!dry.ok || !Array.isArray(dry.results) || !dry.results.length) throw new Error('缺少成功试跑结果');
+  } catch {
+    out({ ok: false, step: 'dry_run', message: '试跑失败。未保存新规则或启用定时任务；请核对工时配置和接口状态。' });
+    return 1;
+  } finally { fs.rmSync(stage, { recursive: true, force: true }); }
+  saveConfig(candidate, paths.config);
+  steps.push({ step: 'dry_run', summary: dry.results.map((r) => r.date + ':' + r.action) });
 
   // 5) 安装定时任务
   let schedule = null;
@@ -335,7 +340,8 @@ async function main() {
       const m = stdout.match(/\{[\s\S]*\}/);
       schedule = m ? JSON.parse(m[0]) : { raw: stdout.slice(-500) };
     } catch (e) {
-      schedule = { error: String((e.stdout || '') + (e.stderr || '') || e.message).slice(-800) };
+      out({ ok: false, step: 'schedule', message: '规则已保存，但未确认定时任务安装成功。请检查 launchctl 状态。' });
+      return 1;
     }
   }
   steps.push({ step: 'schedule', ...(schedule || { skipped: true }) });

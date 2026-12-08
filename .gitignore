@@ -26,3 +26,6 @@ workhour-autofill-install.mjs
 .env
 .env.*
 *.pem
+
+# 本机部署配置
+site-config.json

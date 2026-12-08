@@ -1,0 +1,5 @@
+{
+  "siteOrigin": "https://timesheet.example.com",
+  "apiBase": "https://api.example.com/api/working_hour",
+  "feishuClientId": "cli_EXAMPLE"
+}

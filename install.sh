@@ -28,12 +28,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-command -v node >/dev/null 2>&1 || { echo "❌ 未找到 node，请先安装 Node.js >= 18" >&2; exit 1; }
+command -v node >/dev/null 2>&1 || { echo "❌ 未找到 node，请先安装 Node.js >= 22" >&2; exit 1; }
 
-mkdir -p "$(dirname "$DEST")"
-rm -rf "$DEST"
+node -e 'if (Number(process.versions.node.split(".")[0]) < 22) { console.error("需要 Node.js >= 22"); process.exit(1); }'
+
 mkdir -p "$DEST"
-for item in SKILL.md AGENT_SETUP.md fill-config.example.json meta.json scripts references; do
+for item in SKILL.md AGENT_SETUP.md fill-config.example.json site-config.example.json meta.json scripts references; do
   [ -e "$SKILL_SRC/$item" ] && cp -R "$SKILL_SRC/$item" "$DEST/"
 done
 chmod +x "$DEST/scripts/"*.mjs 2>/dev/null || true

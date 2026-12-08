@@ -1,20 +1,19 @@
 ---
 name: workhour-autofill
 description: |
-  工时自动填报（工时助手 wh.weiheguang.cn）。当用户提到「填工时 / 工时自动填报 / 每天都要飞书授权填工时 /
+  工时自动填报（需配置经授权的工时系统）。当用户提到「填工时 / 工时自动填报 / 每天都要飞书授权填工时 /
   帮我自动提交工时 / 补填工时 / 查我的工时 / 改填报的项目工时 / 周末节假日不用填」等需求，或需要
   安装/检查/卸载工时自动填报定时任务时使用。支持：首次一键配置（飞书扫码 + 自动识别历史填报规则）、
   每天定时自动填报（默认 18:35）、周末与法定节假日自动跳过、调休补班日照常填、登录态 7 天自动续期
   （不用每天扫码）、漏填自动补填、手动补填与状态查询。
-homepage: https://wh.weiheguang.cn
-version: 1.0.0
+version: 1.0.1
 metadata:
   openclaw:
     emoji: ⏱️
     requires:
       binaries:
         - name: node
-          min_version: "18.0.0"
+          min_version: "22.0.0"
           reason: 运行 .mjs 脚本
         - name: Google Chrome
           min_version: "100"
@@ -22,11 +21,9 @@ metadata:
   security:
     credentials_usage: |
       登录凭证（token）只保存在本机数据目录 ~/.workhour-autofill/token.json，
-      只发送给官方接口 https://api.weiheguang.cn/api/working_hour（Authorization 头）。
+      只发送给本机配置的工时 API（Authorization 头），不跟随重定向。
       不打印 token、不把 token 写入对话、不上传到任何第三方。
     allowed_domains:
-      - api.weiheguang.cn
-      - wh.weiheguang.cn
       - accounts.feishu.cn
 ---
 
@@ -53,7 +50,7 @@ metadata:
 | 技能目录 `<SKILL_DIR>` | 本 SKILL.md 所在目录（含 `scripts/`、`references/`） |
 | 数据目录 | `~/.workhour-autofill/`（`token.json`、`fill-config.json`、`chrome-profile/`、`fill.log`、`fill-records.json`、`login-status.json`） |
 | 实时二维码网页 | `http://127.0.0.1:8799/` |
-| 工时站点 / 接口 | `https://wh.weiheguang.cn` / `https://api.weiheguang.cn/api/working_hour` |
+| 工时站点 / 接口 | 本机 `site-config.json` 指定（参考 `site-config.example.json`） |
 | 定时任务 label | `com.dsh.workhour-autofill.daily`（18:35）、`com.dsh.workhour-autofill.catchup`（10:05 补漏） |
 
 运行命令前先 `cd "<SKILL_DIR>"`。所有脚本用 Node 运行，建议命令前加 `NODE_USE_ENV_PROXY=0`。
@@ -66,12 +63,11 @@ NODE_USE_ENV_PROXY=0 node scripts/quickstart.mjs
 ```
 
 流程：检查 Node/Chrome → 无有效登录态时启动扫码 → 从最近历史工时**自动识别填报规则**
-（项目/工作类型/工时，取最常见的组合）→ 写入 `~/.workhour-autofill/fill-config.json` →
-dry-run 试算 → 安装 macOS 定时任务（每天 18:35 填报 + 次日 10:05 补漏）。
+（项目/工作类型/工时）→ 本人核对并用 `--confirm-rule` 确认 → dry-run 试算 → 保存规则并安装 macOS 定时任务（每天 18:35 填报 + 次日 10:05 补漏）。
 
 - 规则识别不唯一/没有历史时会返回 `need_rule_choice: true`（含候选 `candidates`/`ranked`/`projects`/`work_types`），
   此时问用户选哪组，或让用户直接改 `fill-config.json`；也可用 `--rule "finance_id,tech_id,work_type_id,hours"` 指定。
-- **识别到的规则要跟用户确认**：输出 `rule.details` 里带项目名和工作类型名，方便直接给用户看。
+- **识别到的规则要跟用户确认**：输出 `details` 里带项目名和工作类型名，方便直接给用户看。
 - 不想装定时任务加 `--no-schedule`；想改时间加 `--time 18:35`。
 
 ### 需要用户扫码时怎么做
@@ -110,7 +106,7 @@ NODE_USE_ENV_PROXY=0 node scripts/wh-login.mjs --timeout 900000
 ## 三、填报规则
 
 > ⚠️ **规则是每个人自己的**（项目/工作类型/工时/备注都可能不同）。`quickstart` 只根据**当前登录用户自己**
-> 的历史工时自动识别，不使用任何写死的项目；识别结果会写在输出 `rule` 里（含项目名/类型名），
+> 的历史工时自动识别，不使用任何写死的项目；识别结果会写在预览输出里（含项目名/类型名），
 > 需要向用户确认。不对时用 `node scripts/quickstart.mjs --force-rule --rule "finance_id,tech_id,work_type_id,hours[,remark]"` 修正；
 > 新员工没有历史时，先把 `wh-api.mjs projects` / `types` 的列表给用户选，再用 `--rule` 指定。
 
@@ -143,7 +139,7 @@ NODE_USE_ENV_PROXY=0 node scripts/wh-login.mjs --timeout 900000
 
 ## 五、分享给别人
 
-1. 使用分享包（`workhour-autofill-v1.0.0.zip`）：里面有给接收方 Agent 的执行说明 **AGENT_SETUP.md**、
+1. 使用分享包（`workhour-autofill-v1.0.1.zip`）：里面有给接收方 Agent 的执行说明 **AGENT_SETUP.md**、
    一键安装脚本 **install.sh**、以及技能本体；也可用单文件安装器 `workhour-autofill-install.mjs`。
 2. 对方怎么用：把 zip（或安装器）发给他的 **AI 助手**（DSH / Claude Code / Cursor / Codex / 任意能执行命令的
    agent 都行），说「按 AGENT_SETUP.md 安装配置」即可。**本工具不依赖 DSH**：`AGENT_SETUP.md` 里全是

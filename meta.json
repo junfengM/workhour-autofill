@@ -1,9 +1,9 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "required_binaries": [
     {
       "name": "node",
-      "min_version": "18.0.0",
+      "min_version": "22.0.0",
       "reason": "运行 scripts/*.mjs（填报、扫码登录、定时任务安装）"
     },
     {

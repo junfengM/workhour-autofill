@@ -4,17 +4,17 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DIST="${1:-$ROOT/dist}"
+mkdir -p "${1:-$ROOT/dist}"
+DIST="$(cd "${1:-$ROOT/dist}" && pwd)"
 VERSION="$(node -e "console.log(JSON.parse(require('fs').readFileSync('$ROOT/meta.json','utf8')).version)")"
 SHARE_NAME="workhour-autofill-$VERSION"
-STAGE="$DIST/.stage"
+STAGE="$(mktemp -d "$DIST/.stage.XXXXXX")"
+trap 'rm -rf -- "$STAGE"' EXIT
 SHARE="$STAGE/$SHARE_NAME"
-
-rm -rf "$DIST"
 mkdir -p "$SHARE/workhour-autofill"
 
 # 技能本体
-for item in SKILL.md AGENT_SETUP.md fill-config.example.json meta.json scripts references; do
+for item in SKILL.md AGENT_SETUP.md fill-config.example.json site-config.example.json meta.json scripts references; do
   cp -R "$ROOT/$item" "$SHARE/workhour-autofill/"
 done
 chmod +x "$SHARE/workhour-autofill/scripts/"*.mjs 2>/dev/null || true
@@ -26,11 +26,10 @@ cp "$ROOT/docs/分享给别人.md" "$SHARE/给同事的话.md"
 chmod +x "$SHARE/install.sh"
 
 # zip
-( cd "$STAGE" && zip -r "$DIST/$SHARE_NAME.zip" "$SHARE_NAME" -x "*.DS_Store" >/dev/null )
+( cd "$STAGE" && zip -r "$STAGE/$SHARE_NAME.zip" "$SHARE_NAME" -x "*.DS_Store" >/dev/null )
 
 # 单文件自解压安装器
-node "$ROOT/tools/gen-installer.mjs" "$SHARE/workhour-autofill" "$DIST/workhour-autofill-install.mjs"
-
-rm -rf "$STAGE"
+node "$ROOT/tools/gen-installer.mjs" "$SHARE/workhour-autofill" "$STAGE/workhour-autofill-install.mjs"
+mv -f -- "$STAGE/$SHARE_NAME.zip" "$STAGE/workhour-autofill-install.mjs" "$DIST/"
 echo "✅ 构建完成："
 ls -lah "$DIST"
